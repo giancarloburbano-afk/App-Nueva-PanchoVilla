@@ -66,6 +66,7 @@ import com.example.app_nueva_panchovilla.ui.components.crearBitmapFirma
 import com.example.app_nueva_panchovilla.util.FotoHelper
 import com.example.app_nueva_panchovilla.util.SensorProximidadListener
 import java.io.File
+import java.io.FileOutputStream
 import kotlin.math.abs
 
 private fun textoMonto(valor: Double, oculto: Boolean): String =
@@ -87,9 +88,7 @@ fun FinanzasScreen(
     onAlternarPrestamoSaldado: (Prestamo) -> Unit,
     onEliminarPrestamo: (Prestamo) -> Unit
 ) {
-    var ocultoManual by remember { mutableStateOf(false) }
-    var ocultoPorSensor by remember { mutableStateOf(false) }
-    val oculto = ocultoManual || ocultoPorSensor
+    var oculto by remember { mutableStateOf(false) }
 
     var mostrarDialogoGasto by remember { mutableStateOf(false) }
     var mostrarDialogoPrestamo by remember { mutableStateOf(false) }
@@ -99,7 +98,7 @@ fun FinanzasScreen(
     SensorProximidadListener(
         activo = true,
         onCambioProximidad = { estaCerca ->
-            ocultoPorSensor = estaCerca
+            oculto = estaCerca
         }
     )
 
@@ -125,7 +124,7 @@ fun FinanzasScreen(
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold
                 )
-                OutlinedButton(onClick = { ocultoManual = !ocultoManual }) {
+                OutlinedButton(onClick = { oculto = !oculto }) {
                     Text(if (oculto) "👁 Mostrar" else "🙈 Ocultar")
                 }
             }
@@ -838,9 +837,7 @@ private fun LiquidarNominaDialog(
     val context = LocalContext.current
     var metodoSeleccionado by remember { mutableStateOf(MetodoPago.EFECTIVO) }
     val trazos = remember { mutableStateListOf<List<Offset>>() }
-    var tamanoCanvas by remember { mutableStateOf(IntSize(400, 180)) }
-
-    val firmaLista = trazos.isNotEmpty()
+    var canvasSize by remember { mutableStateOf(IntSize(600, 300)) }
 
     AlertDialog(
         onDismissRequest = onCerrar,
@@ -851,12 +848,8 @@ private fun LiquidarNominaDialog(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
-                    text = "Tiempo acumulado: ${trabajador.diasDisponibles} día(s) y ${formatearMinutos(trabajador.minutosSobrantes)}",
+                    text = "Tiempo: ${trabajador.diasDisponibles} día(s) y ${formatearMinutos(trabajador.minutosSobrantes)}",
                     style = MaterialTheme.typography.bodyMedium
-                )
-                Text(
-                    text = "Tarifa: ${formatoPrecio(trabajador.pagoPorDia)}/día · ${formatoPrecio(trabajador.valorHora)}/hora",
-                    style = MaterialTheme.typography.bodySmall
                 )
                 Text(
                     text = "Total a pagar: ${formatoPrecio(trabajador.totalAcumulado)}",
@@ -866,22 +859,16 @@ private fun LiquidarNominaDialog(
                 )
 
                 if (saldoPrestamo != 0.0) {
-                    Card(
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.errorContainer
-                        )
-                    ) {
-                        val mensajeSaldo = if (saldoPrestamo > 0) {
-                            "Aviso: ${trabajador.nombre} tiene un préstamo pendiente de ${formatoPrecio(saldoPrestamo)}."
-                        } else {
-                            "Aviso: Tienes una deuda pendiente de ${formatoPrecio(abs(saldoPrestamo))} con ${trabajador.nombre}."
-                        }
-                        Text(
-                            text = mensajeSaldo,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.padding(8.dp)
-                        )
+                    val notaSaldo = if (saldoPrestamo > 0) {
+                        "⚠️ Nota: ${trabajador.nombre} tiene un préstamo pendiente de ${formatoPrecio(saldoPrestamo)}."
+                    } else {
+                        "ℹ️ Nota: Le debes ${formatoPrecio(abs(saldoPrestamo))} a ${trabajador.nombre}."
                     }
+                    Text(
+                        text = notaSaldo,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (saldoPrestamo > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.tertiary
+                    )
                 }
 
                 Text("Método de pago:", style = MaterialTheme.typography.labelLarge)
@@ -890,11 +877,7 @@ private fun LiquidarNominaDialog(
                         FilterChip(
                             selected = metodo == metodoSeleccionado,
                             onClick = { metodoSeleccionado = metodo },
-                            label = {
-                                Text(
-                                    if (metodo == MetodoPago.EFECTIVO) "💵 Efectivo" else "🏦 Transferencia"
-                                )
-                            }
+                            label = { Text(metodo.texto) }
                         )
                     }
                 }
@@ -904,7 +887,7 @@ private fun LiquidarNominaDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Firma del trabajador:", style = MaterialTheme.typography.bodyMedium)
+                    Text("Firma del trabajador:", style = MaterialTheme.typography.labelLarge)
                     TextButton(onClick = { trazos.clear() }) {
                         Text("Limpiar")
                     }
@@ -912,26 +895,30 @@ private fun LiquidarNominaDialog(
 
                 FirmaCanvas(
                     trazos = trazos,
-                    onTamano = { tamanoCanvas = it },
+                    onTamano = { canvasSize = it },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(130.dp)
-                )
-
-                Text(
-                    text = "Al confirmar, su bolsa volverá a 0 y se limpiarán sus turnos pagados.",
-                    style = MaterialTheme.typography.bodySmall
+                        .height(140.dp)
                 )
             }
         },
         confirmButton = {
             Button(
                 onClick = {
-                    val bitmap = crearBitmapFirma(trazos, tamanoCanvas.width, tamanoCanvas.height)
-                    val firmaPath = FotoHelper.guardarBitmapComoArchivo(context, bitmap, "FIRMA")
-                    onConfirmar(metodoSeleccionado, firmaPath)
+                    val rutaFirma = runCatching {
+                        val w = if (canvasSize.width > 0) canvasSize.width else 600
+                        val h = if (canvasSize.height > 0) canvasSize.height else 300
+                        val bitmap = crearBitmapFirma(trazos, w, h)
+                        val dir = File(context.filesDir, "firmas").apply { mkdirs() }
+                        val archivo = File(dir, "firma_${trabajador.id}_${System.currentTimeMillis()}.png")
+                        FileOutputStream(archivo).use { out ->
+                            bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+                        }
+                        archivo.absolutePath
+                    }.getOrDefault("")
+                    onConfirmar(metodoSeleccionado, rutaFirma)
                 },
-                enabled = firmaLista
+                enabled = trazos.isNotEmpty()
             ) {
                 Text("Confirmar pago")
             }

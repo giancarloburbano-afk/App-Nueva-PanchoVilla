@@ -7,44 +7,52 @@ import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.platform.LocalContext
 
-/**
- * Escucha el sensor físico de proximidad del teléfono.
- * Cuando detecta cercanía (estaCerca = true) oculta los precios automáticamente,
- * y al alejarte (estaCerca = false) vuelve a mostrarlos.
- */
 @Composable
 fun SensorProximidadListener(
-    activo: Boolean = true,
-    onCambioProximidad: (estaCerca: Boolean) -> Unit
+    activo: Boolean,
+    onCambioProximidad: (Boolean) -> Unit
 ) {
     val context = LocalContext.current
+    val callbackActualizado by rememberUpdatedState(onCambioProximidad)
 
-    DisposableEffect(activo) {
+    DisposableEffect(context, activo) {
         if (!activo) {
-            return@DisposableEffect onDispose {}
+            callbackActualizado(false)
+            return@DisposableEffect onDispose { }
         }
 
-        val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
-        val proximitySensor = sensorManager.getDefaultSensor(Sensor.TYPE_PROXIMITY)
+        val sensorManager =
+            context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
+        val sensorProximidad: Sensor? =
+            sensorManager.getDefaultSensor(Sensor.TYPE_PROXIMITY)
 
-        if (proximitySensor == null) {
-            return@DisposableEffect onDispose {}
+        if (sensorProximidad == null) {
+            callbackActualizado(false)
+            return@DisposableEffect onDispose { }
         }
 
         val listener = object : SensorEventListener {
             override fun onSensorChanged(event: SensorEvent?) {
-                if (event == null) return
-                val distancia = event.values[0]
-                val estaCerca = distancia < proximitySensor.maximumRange
-                onCambioProximidad(estaCerca)
+                val sensor = event?.sensor ?: return
+                if (sensor.type != Sensor.TYPE_PROXIMITY) return
+                val distancia = event.values.firstOrNull() ?: return
+                val umbral = minOf(sensor.maximumRange, 5f)
+                val estaCerca = distancia < umbral
+                callbackActualizado(estaCerca)
             }
 
-            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
         }
 
-        sensorManager.registerListener(listener, proximitySensor, SensorManager.SENSOR_DELAY_NORMAL)
+        sensorManager.registerListener(
+            listener,
+            sensorProximidad,
+            SensorManager.SENSOR_DELAY_UI
+        )
 
         onDispose {
             sensorManager.unregisterListener(listener)
