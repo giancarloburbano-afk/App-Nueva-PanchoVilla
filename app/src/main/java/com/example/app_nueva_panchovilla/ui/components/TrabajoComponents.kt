@@ -1,16 +1,26 @@
 package com.example.app_nueva_panchovilla.ui.components
 
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -31,14 +41,23 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import coil.compose.AsyncImage
 import com.example.app_nueva_panchovilla.model.Jornada
 import com.example.app_nueva_panchovilla.model.Trabajador
 import com.example.app_nueva_panchovilla.model.calcularTurno
 import com.example.app_nueva_panchovilla.model.formatearHora
+import com.example.app_nueva_panchovilla.model.formatearHoraMillis
+import com.example.app_nueva_panchovilla.model.formatearMinutos
 import com.example.app_nueva_panchovilla.model.formatoPrecio
+import com.example.app_nueva_panchovilla.util.FotoHelper
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -64,7 +83,7 @@ fun ResumenTrabajoCard(
                 color = MaterialTheme.colorScheme.onPrimaryContainer
             )
             Text(
-                text = "Turno base: 7:00 a. m. – 3:00 p. m. (8 horas = 1 día)",
+                text = "7.5 horas efectivas (450 min) = 1 día pagable",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onPrimaryContainer
             )
@@ -102,6 +121,33 @@ private fun EstadisticaItem(titulo: String, valor: String) {
 }
 
 @Composable
+private fun FotoPerfil(fotoPath: String, nombre: String, tamano: Int) {
+    if (fotoPath.isNotBlank()) {
+        AsyncImage(
+            model = File(fotoPath),
+            contentDescription = "Foto de $nombre",
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .size(tamano.dp)
+                .clip(CircleShape)
+        )
+    } else {
+        Box(
+            modifier = Modifier
+                .size(tamano.dp)
+                .background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = nombre.take(1).uppercase(),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+        }
+    }
+}
+
+@Composable
 fun TrabajadorItemCard(
     trabajador: Trabajador,
     seleccionado: Boolean,
@@ -111,7 +157,7 @@ fun TrabajadorItemCard(
 ) {
     Card(
         onClick = onSeleccionar,
-        modifier = Modifier.width(230.dp),
+        modifier = Modifier.width(250.dp),
         colors = CardDefaults.cardColors(
             containerColor = if (seleccionado) {
                 MaterialTheme.colorScheme.secondaryContainer
@@ -121,25 +167,44 @@ fun TrabajadorItemCard(
         )
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                FotoPerfil(trabajador.fotoPath, trabajador.nombre, 48)
+                Column(modifier = Modifier.padding(start = 10.dp)) {
+                    Text(
+                        text = trabajador.nombre,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = trabajador.cargo,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
             Text(
-                text = trabajador.nombre,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1
-            )
-            Text(
-                text = trabajador.cargo,
+                text = if (trabajador.cedula.isBlank()) "C.C. sin registrar" else "C.C. ${trabajador.cedula}",
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.primary
+                color = if (trabajador.cedula.isBlank()) MaterialTheme.colorScheme.error
+                else MaterialTheme.colorScheme.onSurface
             )
-            Spacer(modifier = Modifier.height(4.dp))
+            if (trabajador.celular.isNotBlank()) {
+                Text("📱 ${trabajador.celular}", style = MaterialTheme.typography.bodySmall)
+            }
             Text(
                 text = "${formatoPrecio(trabajador.pagoPorDia)} / día",
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.SemiBold
             )
-
-            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = "⏱ ${trabajador.diasDisponibles} día(s) + ${trabajador.minutosSobrantes} min",
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.Bold
+            )
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -181,10 +246,17 @@ fun JornadaItemCard(
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
-                    Text(
-                        text = "📅 ${jornada.fecha} · ${formatearHora(jornada.horaEntrada)} a ${formatearHora(jornada.horaSalida)}",
-                        style = MaterialTheme.typography.bodySmall
-                    )
+                    if (jornada.horaLlegadaMillis != null) {
+                        Text(
+                            text = "📅 ${jornada.fecha} · ${formatearHoraMillis(jornada.horaLlegadaMillis)} a ${formatearHoraMillis(jornada.horaSalidaMillis)}",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    } else {
+                        Text(
+                            text = "📅 ${jornada.fecha} · ${formatearHora(jornada.horaEntrada)} a ${formatearHora(jornada.horaSalida)}",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
                 }
 
                 Surface(
@@ -205,37 +277,46 @@ fun JornadaItemCard(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
+            if (jornada.horaLlegadaMillis != null) {
                 Text(
-                    text = "Total: ${jornada.horasTrabajadas}h",
+                    text = "Efectivo: ${formatearMinutos(jornada.minutosEfectivos)}" +
+                            if (jornada.minutosPermiso > 0) " · Permisos: ${jornada.minutosPermiso} min" else "",
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.SemiBold
                 )
-                if (jornada.diaCompleto) {
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Text(
-                        text = "• Día completo",
+                        text = "Total: ${jornada.horasTrabajadas}h",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.primary
+                        fontWeight = FontWeight.SemiBold
                     )
-                }
-                if (jornada.horasExtra > 0) {
-                    Text(
-                        text = "• +${jornada.horasExtra}h extra",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.secondary
-                    )
-                }
-                if (jornada.horasDebidas > 0) {
-                    Text(
-                        text = "• Debe ${jornada.horasDebidas}h",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.tertiary
-                    )
+                    if (jornada.diaCompleto) {
+                        Text(
+                            text = "• Día completo",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    if (jornada.horasExtra > 0) {
+                        Text(
+                            text = "• +${jornada.horasExtra}h extra",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                    }
+                    if (jornada.horasDebidas > 0) {
+                        Text(
+                            text = "• Debe ${jornada.horasDebidas}h",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.tertiary
+                        )
+                    }
                 }
             }
 
@@ -267,18 +348,59 @@ fun JornadaItemCard(
 fun TrabajadorDialog(
     trabajadorInicial: Trabajador?,
     onDismiss: () -> Unit,
-    onGuardar: (nombre: String, cargo: String, pagoPorDia: Double) -> Unit
+    onGuardar: (
+        nombre: String,
+        cargo: String,
+        pagoPorDia: Double,
+        cedula: String,
+        celular: String,
+        fotoPath: String
+    ) -> Unit
 ) {
+    val context = LocalContext.current
+
     var nombre by remember { mutableStateOf(trabajadorInicial?.nombre ?: "") }
     var cargo by remember { mutableStateOf(trabajadorInicial?.cargo ?: "") }
+    var cedula by remember { mutableStateOf(trabajadorInicial?.cedula ?: "") }
+    var celular by remember { mutableStateOf(trabajadorInicial?.celular ?: "") }
+    var fotoPath by remember { mutableStateOf(trabajadorInicial?.fotoPath ?: "") }
     var pagoTexto by remember {
         mutableStateOf(
             if (trabajadorInicial != null) trabajadorInicial.pagoPorDia.toInt().toString() else "50000"
         )
     }
 
+    // ----- Cámara -----
+    var rutaPendiente by remember { mutableStateOf("") }
+
+    val camaraLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.TakePicture()
+    ) { tomada ->
+        if (tomada) fotoPath = rutaPendiente
+    }
+
+    fun lanzarCamara() {
+        val (ruta, uri) = FotoHelper.crearArchivoFoto(context, "TRAB")
+        rutaPendiente = ruta
+        camaraLauncher.launch(uri)
+    }
+
+    val permisoLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { concedido ->
+        if (concedido) lanzarCamara()
+    }
+
+    fun pedirFoto() {
+        val tienePermiso = ContextCompat.checkSelfPermission(
+            context, Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
+        if (tienePermiso) lanzarCamara() else permisoLauncher.launch(Manifest.permission.CAMERA)
+    }
+
     val pagoValor = pagoTexto.toDoubleOrNull() ?: 0.0
-    val esValido = nombre.isNotBlank() && cargo.isNotBlank() && pagoValor > 0
+    val esValido = nombre.isNotBlank() && cargo.isNotBlank() &&
+            cedula.isNotBlank() && pagoValor > 0
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -286,13 +408,44 @@ fun TrabajadorDialog(
             Text(if (trabajadorInicial == null) "Nuevo trabajador" else "Editar trabajador")
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    FotoPerfil(fotoPath, nombre.ifBlank { "?" }, 72)
+                    OutlinedButton(onClick = { pedirFoto() }) {
+                        Text(if (fotoPath.isBlank()) "📷 Tomar foto (opcional)" else "📷 Cambiar foto")
+                    }
+                }
+
                 OutlinedTextField(
                     value = nombre,
                     onValueChange = { nombre = it },
                     label = { Text("Nombre completo") },
                     singleLine = true,
                     isError = nombre.isBlank(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = cedula,
+                    onValueChange = { cedula = it.filter { c -> c.isDigit() } },
+                    label = { Text("Cédula (con ella inicia sesión)") },
+                    singleLine = true,
+                    isError = cedula.isBlank(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = celular,
+                    onValueChange = { celular = it.filter { c -> c.isDigit() } },
+                    label = { Text("Celular") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
@@ -316,7 +469,12 @@ fun TrabajadorDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onGuardar(nombre, cargo, pagoValor) },
+                onClick = {
+                    onGuardar(
+                        nombre.trim(), cargo.trim(), pagoValor,
+                        cedula.trim(), celular.trim(), fotoPath
+                    )
+                },
                 enabled = esValido
             ) {
                 Text("Guardar")
@@ -338,7 +496,7 @@ fun JornadaDialog(
     onGuardar: (trabajadorId: Int, fecha: String, horaEntrada: Int, horaSalida: Int) -> Unit
 ) {
     val fechaHoy = remember {
-        SimpleDateFormat("dd/MM/yyyy", Locale.getDefault()).format(Date())
+        SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
     }
     var trabajadorIdSeleccionado by remember {
         mutableIntStateOf(jornadaInicial?.trabajadorId ?: (trabajadores.firstOrNull()?.id ?: 0))
@@ -371,7 +529,7 @@ fun JornadaDialog(
                 OutlinedTextField(
                     value = fecha,
                     onValueChange = { fecha = it },
-                    label = { Text("Fecha (dd/MM/aaaa)") },
+                    label = { Text("Fecha (aaaa-MM-dd)") },
                     singleLine = true,
                     isError = fecha.isBlank(),
                     modifier = Modifier.fillMaxWidth()

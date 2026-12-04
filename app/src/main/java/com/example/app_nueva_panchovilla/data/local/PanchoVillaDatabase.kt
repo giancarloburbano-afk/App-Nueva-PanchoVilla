@@ -6,8 +6,16 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 
 @Database(
-    entities = [TrabajadorEntity::class, JornadaEntity::class],
-    version = 1,
+    entities = [
+        TrabajadorEntity::class,
+        JornadaEntity::class,
+        GastoEntity::class,
+        PermisoEntity::class,
+        ReportePagoEntity::class,
+        PrestamoEntity::class,
+        PedidoEntity::class
+    ],
+    version = 3,
     exportSchema = false
 )
 abstract class PanchoVillaDatabase : RoomDatabase() {
@@ -25,6 +33,7 @@ abstract class PanchoVillaDatabase : RoomDatabase() {
                     PanchoVillaDatabase::class.java,
                     "panchovilla_database"
                 )
+                    .fallbackToDestructiveMigration()
                     .build()
                     .also { INSTANCE = it }
             }

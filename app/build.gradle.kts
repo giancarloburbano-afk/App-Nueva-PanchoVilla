@@ -54,6 +54,16 @@ dependencies {
     implementation(libs.androidx.room.ktx)
     ksp(libs.androidx.room.compiler)
 
+    // Retrofit + Gson (para MockAPI y Open-Meteo)
+    implementation("com.squareup.retrofit2:retrofit:2.11.0")
+    implementation("com.squareup.retrofit2:converter-gson:2.11.0")
+
+    // Coil (para cargar y mostrar fotos de la cámara en Compose)
+    implementation("io.coil-kt:coil-compose:2.7.0")
+
+    // Iconos extendidos de Material (cámara, clima, ojo de privacidad, etc.)
+    implementation("androidx.compose.material:material-icons-extended")
+
     testImplementation(libs.junit)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
