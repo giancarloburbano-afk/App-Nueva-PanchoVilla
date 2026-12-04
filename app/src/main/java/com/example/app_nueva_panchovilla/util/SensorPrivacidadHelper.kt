@@ -17,45 +17,73 @@ fun SensorProximidadListener(
     onCambioProximidad: (Boolean) -> Unit
 ) {
     val context = LocalContext.current
-    val callbackActualizado by rememberUpdatedState(onCambioProximidad)
+    val callbackActual by rememberUpdatedState(onCambioProximidad)
 
-    DisposableEffect(context, activo) {
+    DisposableEffect(activo, context) {
         if (!activo) {
-            callbackActualizado(false)
-            return@DisposableEffect onDispose { }
-        }
+            onDispose { }
+        } else {
+            val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
+            val sensorProximidad = sensorManager.getDefaultSensor(Sensor.TYPE_PROXIMITY)
+            val sensorLuz = sensorManager.getDefaultSensor(Sensor.TYPE_LIGHT)
 
-        val sensorManager =
-            context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
-        val sensorProximidad: Sensor? =
-            sensorManager.getDefaultSensor(Sensor.TYPE_PROXIMITY)
+            var cercaPorProximidad = false
+            var tapadoPorLuz = false
+            var huboLuzAmbiente = false
+            var ultimoEstado = false
 
-        if (sensorProximidad == null) {
-            callbackActualizado(false)
-            return@DisposableEffect onDispose { }
-        }
-
-        val listener = object : SensorEventListener {
-            override fun onSensorChanged(event: SensorEvent?) {
-                val sensor = event?.sensor ?: return
-                if (sensor.type != Sensor.TYPE_PROXIMITY) return
-                val distancia = event.values.firstOrNull() ?: return
-                val umbral = minOf(sensor.maximumRange, 5f)
-                val estaCerca = distancia < umbral
-                callbackActualizado(estaCerca)
+            fun notificarSiCambio() {
+                val nuevoEstado = cercaPorProximidad || tapadoPorLuz
+                if (nuevoEstado != ultimoEstado) {
+                    ultimoEstado = nuevoEstado
+                    callbackActual(nuevoEstado)
+                }
             }
 
-            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
-        }
+            val listener = object : SensorEventListener {
+                override fun onSensorChanged(event: SensorEvent) {
+                    when (event.sensor.type) {
+                        Sensor.TYPE_PROXIMITY -> {
+                            val distancia = event.values.firstOrNull() ?: return
+                            val max = event.sensor.maximumRange
+                            cercaPorProximidad = if (max > 0f) {
+                                distancia < minOf(max, 5f)
+                            } else {
+                                distancia == 0f
+                            }
+                            notificarSiCambio()
+                        }
 
-        sensorManager.registerListener(
-            listener,
-            sensorProximidad,
-            SensorManager.SENSOR_DELAY_UI
-        )
+                        Sensor.TYPE_LIGHT -> {
+                            val lux = event.values.firstOrNull() ?: return
+                            if (lux >= 15f) {
+                                huboLuzAmbiente = true
+                                tapadoPorLuz = false
+                                notificarSiCambio()
+                            } else if (lux <= 3f && huboLuzAmbiente) {
+                                tapadoPorLuz = true
+                                notificarSiCambio()
+                            } else if (lux >= 8f && tapadoPorLuz) {
+                                tapadoPorLuz = false
+                                notificarSiCambio()
+                            }
+                        }
+                    }
+                }
 
-        onDispose {
-            sensorManager.unregisterListener(listener)
+                override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+            }
+
+            sensorProximidad?.let {
+                sensorManager.registerListener(listener, it, SensorManager.SENSOR_DELAY_UI)
+            }
+            sensorLuz?.let {
+                sensorManager.registerListener(listener, it, SensorManager.SENSOR_DELAY_UI)
+            }
+
+            onDispose {
+                sensorManager.unregisterListener(listener)
+            }
         }
     }
 }
