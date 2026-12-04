@@ -15,7 +15,7 @@ import androidx.room.RoomDatabase
         PrestamoEntity::class,
         PedidoEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class PanchoVillaDatabase : RoomDatabase() {

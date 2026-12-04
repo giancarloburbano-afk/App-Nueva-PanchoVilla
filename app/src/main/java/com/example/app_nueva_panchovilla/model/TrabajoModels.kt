@@ -8,8 +8,8 @@ import java.util.Locale
 // Constantes de negocio
 // ---------------------------------------------------------------
 const val CLAVE_JEFE = "1234"
-const val MINUTOS_POR_DIA = 450 // 7.5 horas efectivas = 1 día completo pagable
-const val DESCANSO_MINUTOS = 30 // descanso que se descuenta en los turnos manuales
+const val MINUTOS_POR_DIA = 450 // 7:30 a. m. a 3:30 p. m. (8 h) - 30 min descanso = 7.5 h (450 min)
+const val DESCANSO_MINUTOS = 30 // 30 minutos de descanso para desayunar
 
 // ---------------------------------------------------------------
 // Roles y sesión
@@ -18,7 +18,7 @@ enum class Rol { JEFE, TRABAJADOR }
 
 data class Sesion(
     val rol: Rol,
-    val trabajadorId: Int? = null // solo se llena cuando el rol es TRABAJADOR
+    val trabajadorId: Int? = null
 )
 
 // ---------------------------------------------------------------
@@ -29,6 +29,7 @@ data class Trabajador(
     val nombre: String,
     val cargo: String,
     val pagoPorDia: Double,
+    val pagoPorHora: Double = 0.0,
     val cedula: String = "",
     val celular: String = "",
     val fotoPath: String = "",
@@ -40,13 +41,17 @@ data class Trabajador(
     val minutosSobrantes: Int
         get() = minutosAcumulados % MINUTOS_POR_DIA
 
-    /** Pago por hora: el día tiene 7.5 horas efectivas. */
+    /** Valor por hora suelta configurable (si no se indicó, calcula pagoPorDia / 7.5). */
     val valorHora: Double
-        get() = pagoPorDia / 7.5
+        get() = if (pagoPorHora > 0.0) pagoPorHora else pagoPorDia / 7.5
 
-    /** Lo que ha ganado hasta el momento (días completos + horas sueltas). */
+    /** Total acumulado = (días completos * pagoPorDia) + (horas sueltas * valorHora). */
     val totalAcumulado: Double
-        get() = minutosAcumulados * pagoPorDia / MINUTOS_POR_DIA
+        get() {
+            val pagoDias = diasDisponibles * pagoPorDia
+            val pagoSueltos = (minutosSobrantes / 60.0) * valorHora
+            return pagoDias + pagoSueltos
+        }
 }
 
 data class Jornada(
@@ -54,8 +59,8 @@ data class Jornada(
     val trabajadorId: Int,
     val nombreTrabajador: String = "",
     val fecha: String,
-    val horaEntrada: Int = 0, // Ej: 7 (7:00 a. m.)
-    val horaSalida: Int = 0,  // Ej: 15 (3:00 p. m.)
+    val horaEntrada: Int = 450,  // Minutos desde 00:00 (450 = 7:30 a. m.)
+    val horaSalida: Int = 930,   // Minutos desde 00:00 (930 = 3:30 p. m.)
     val horasTrabajadas: Int = 0,
     val diaCompleto: Boolean = false,
     val horasExtra: Int = 0,
@@ -147,7 +152,6 @@ enum class Marcacion(val texto: String) {
     COMPLETA("Jornada completa")
 }
 
-/** Indica cuál es la siguiente marcación que le toca al trabajador. */
 fun Jornada.siguienteMarcacion(): Marcacion = when {
     horaLlegadaMillis == null -> Marcacion.LLEGADA
     salidaDesayunoMillis == null -> Marcacion.SALIDA_DESAYUNO
@@ -156,12 +160,6 @@ fun Jornada.siguienteMarcacion(): Marcacion = when {
     else -> Marcacion.COMPLETA
 }
 
-/**
- * Minutos efectivos de trabajo:
- * (salida final - llegada) - (tiempo de desayuno) - (minutos de permiso).
- * Devuelve 0 mientras la jornada no tenga llegada y salida final.
- * Sirve también para las sesiones de horas extra (no tienen desayuno).
- */
 fun Jornada.calcularMinutosEfectivos(): Int {
     val llegada = horaLlegadaMillis ?: return 0
     val salida = horaSalidaMillis ?: return 0
@@ -177,57 +175,67 @@ fun Jornada.calcularMinutosEfectivos(): Int {
     return (totalMinutos - desayunoMinutos - minutosPermiso).toInt().coerceAtLeast(0)
 }
 
-/** Minutos de un permiso ya cerrado (con regreso). Si sigue activo devuelve 0. */
 fun Permiso.calcularMinutos(): Int {
     val regreso = horaRegresoMillis ?: return 0
     return ((regreso - horaSalidaMillis) / 60_000L).toInt().coerceAtLeast(0)
 }
 
 // ---------------------------------------------------------------
-// Cálculo antiguo por horas enteras (se conserva por compatibilidad)
+// Cálculo de turno manual (7:30 a. m. a 3:30 p. m. - 30 min descanso = 450 min / 7.5 h)
+// Soporta valores en minutos desde medianoche (ej: 450 = 7:30 a. m., 930 = 3:30 p. m.)
+// y mantiene compatibilidad si hay registros antiguos en horas (0..24).
 // ---------------------------------------------------------------
 data class CalculoTurno(
+    val minutosEfectivos: Int,
     val horasTrabajadas: Int,
     val diaCompleto: Boolean,
-    val horasExtra: Int,
-    val horasDebidas: Int
+    val minutosExtra: Int,
+    val minutosDebidos: Int
 )
 
-// Jornada base de 7:00 a. m. (7) a 3:00 p. m. (15) = 8 horas
+fun normalizarAMinutosDelDia(valor: Int): Int =
+    if (valor <= 24) valor * 60 else valor
+
 fun calcularTurno(horaEntrada: Int, horaSalida: Int): CalculoTurno {
-    val trabajadas = (horaSalida - horaEntrada).coerceAtLeast(0)
-    val esDiaCompleto = trabajadas >= 8
-    val extra = if (trabajadas > 8) trabajadas - 8 else 0
-    val debidas = if (trabajadas < 8) 8 - trabajadas else 0
+    val entradaMin = normalizarAMinutosDelDia(horaEntrada)
+    val salidaMin = normalizarAMinutosDelDia(horaSalida)
+    val brutos = (salidaMin - entradaMin).coerceAtLeast(0)
+    val efectivos = (brutos - DESCANSO_MINUTOS).coerceAtLeast(0)
+    val esDiaCompleto = efectivos >= MINUTOS_POR_DIA
+    val extra = if (efectivos > MINUTOS_POR_DIA) efectivos - MINUTOS_POR_DIA else 0
+    val debidos = if (efectivos < MINUTOS_POR_DIA) MINUTOS_POR_DIA - efectivos else 0
     return CalculoTurno(
-        horasTrabajadas = trabajadas,
+        minutosEfectivos = efectivos,
+        horasTrabajadas = efectivos / 60,
         diaCompleto = esDiaCompleto,
-        horasExtra = extra,
-        horasDebidas = debidas
+        minutosExtra = extra,
+        minutosDebidos = debidos
     )
 }
 
 // ---------------------------------------------------------------
 // Formateo
 // ---------------------------------------------------------------
-fun formatearHora(hora24: Int): String {
+fun formatearHora(valor: Int): String {
+    val totalMin = normalizarAMinutosDelDia(valor)
+    val h24 = (totalMin / 60) % 24
+    val min = totalMin % 60
+    val minStr = min.toString().padStart(2, '0')
     return when {
-        hora24 == 0 || hora24 == 24 -> "12:00 a. m."
-        hora24 < 12 -> "$hora24:00 a. m."
-        hora24 == 12 -> "12:00 p. m."
-        else -> "${hora24 - 12}:00 p. m."
+        totalMin == 1440 || h24 == 0 -> "12:$minStr a. m."
+        h24 < 12 -> "$h24:$minStr a. m."
+        h24 == 12 -> "12:$minStr p. m."
+        else -> "${h24 - 12}:$minStr p. m."
     }
 }
 
-/** Convierte millis a hora legible, por ejemplo "07:05 a. m.". */
 fun formatearHoraMillis(millis: Long?): String {
     if (millis == null) return "--:--"
     return SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date(millis))
 }
 
-/** Convierte minutos a texto, por ejemplo 450 -> "7 h 30 min". */
 fun formatearMinutos(minutos: Int): String {
     val h = minutos / 60
     val m = minutos % 60
-    return "$h h $m min"
+    return if (m == 0) "$h h" else "$h h $m min"
 }

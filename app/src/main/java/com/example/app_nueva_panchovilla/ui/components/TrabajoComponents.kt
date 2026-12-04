@@ -56,6 +56,7 @@ import com.example.app_nueva_panchovilla.model.formatearHora
 import com.example.app_nueva_panchovilla.model.formatearHoraMillis
 import com.example.app_nueva_panchovilla.model.formatearMinutos
 import com.example.app_nueva_panchovilla.model.formatoPrecio
+import com.example.app_nueva_panchovilla.model.normalizarAMinutosDelDia
 import com.example.app_nueva_panchovilla.util.FotoHelper
 import java.io.File
 import java.text.SimpleDateFormat
@@ -83,7 +84,7 @@ fun ResumenTrabajoCard(
                 color = MaterialTheme.colorScheme.onPrimaryContainer
             )
             Text(
-                text = "7.5 horas efectivas (450 min) = 1 día pagable",
+                text = "7:30 a. m. – 3:30 p. m. (30 min descanso = 7 h 30 min / día)",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onPrimaryContainer
             )
@@ -196,12 +197,12 @@ fun TrabajadorItemCard(
                 Text("📱 ${trabajador.celular}", style = MaterialTheme.typography.bodySmall)
             }
             Text(
-                text = "${formatoPrecio(trabajador.pagoPorDia)} / día",
-                style = MaterialTheme.typography.bodyMedium,
+                text = "Día: ${formatoPrecio(trabajador.pagoPorDia)} · Hora: ${formatoPrecio(trabajador.valorHora)}",
+                style = MaterialTheme.typography.bodySmall,
                 fontWeight = FontWeight.SemiBold
             )
             Text(
-                text = "⏱ ${trabajador.diasDisponibles} día(s) + ${trabajador.minutosSobrantes} min",
+                text = "⏱ ${trabajador.diasDisponibles} día(s) + ${formatearMinutos(trabajador.minutosSobrantes)}",
                 style = MaterialTheme.typography.bodySmall,
                 fontWeight = FontWeight.Bold
             )
@@ -285,39 +286,12 @@ fun JornadaItemCard(
                     fontWeight = FontWeight.SemiBold
                 )
             } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = "Total: ${jornada.horasTrabajadas}h",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    if (jornada.diaCompleto) {
-                        Text(
-                            text = "• Día completo",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                    if (jornada.horasExtra > 0) {
-                        Text(
-                            text = "• +${jornada.horasExtra}h extra",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.secondary
-                        )
-                    }
-                    if (jornada.horasDebidas > 0) {
-                        Text(
-                            text = "• Debe ${jornada.horasDebidas}h",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.tertiary
-                        )
-                    }
-                }
+                Text(
+                    text = "Efectivo: ${formatearMinutos(jornada.minutosEfectivos)}" +
+                            if (jornada.diaCompleto) " · Día completo" else " · Incompleto",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
             }
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
@@ -352,6 +326,7 @@ fun TrabajadorDialog(
         nombre: String,
         cargo: String,
         pagoPorDia: Double,
+        pagoPorHora: Double,
         cedula: String,
         celular: String,
         fotoPath: String
@@ -364,9 +339,20 @@ fun TrabajadorDialog(
     var cedula by remember { mutableStateOf(trabajadorInicial?.cedula ?: "") }
     var celular by remember { mutableStateOf(trabajadorInicial?.celular ?: "") }
     var fotoPath by remember { mutableStateOf(trabajadorInicial?.fotoPath ?: "") }
-    var pagoTexto by remember {
+    var pagoDiaTexto by remember {
         mutableStateOf(
             if (trabajadorInicial != null) trabajadorInicial.pagoPorDia.toInt().toString() else "50000"
+        )
+    }
+    var pagoHoraTexto by remember {
+        mutableStateOf(
+            if (trabajadorInicial != null && trabajadorInicial.pagoPorHora > 0.0) {
+                trabajadorInicial.pagoPorHora.toInt().toString()
+            } else if (trabajadorInicial != null) {
+                (trabajadorInicial.pagoPorDia / 7.5).toInt().toString()
+            } else {
+                "7000"
+            }
         )
     }
 
@@ -380,9 +366,11 @@ fun TrabajadorDialog(
     }
 
     fun lanzarCamara() {
-        val (ruta, uri) = FotoHelper.crearArchivoFoto(context, "TRAB")
-        rutaPendiente = ruta
-        camaraLauncher.launch(uri)
+        runCatching {
+            val (ruta, uri) = FotoHelper.crearArchivoFoto(context, "TRAB")
+            rutaPendiente = ruta
+            camaraLauncher.launch(uri)
+        }
     }
 
     val permisoLauncher = rememberLauncherForActivityResult(
@@ -398,9 +386,10 @@ fun TrabajadorDialog(
         if (tienePermiso) lanzarCamara() else permisoLauncher.launch(Manifest.permission.CAMERA)
     }
 
-    val pagoValor = pagoTexto.toDoubleOrNull() ?: 0.0
+    val pagoDiaValor = pagoDiaTexto.toDoubleOrNull() ?: 0.0
+    val pagoHoraValor = pagoHoraTexto.toDoubleOrNull() ?: 0.0
     val esValido = nombre.isNotBlank() && cargo.isNotBlank() &&
-            cedula.isNotBlank() && pagoValor > 0
+            cedula.isNotBlank() && pagoDiaValor > 0 && pagoHoraValor > 0
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -457,11 +446,22 @@ fun TrabajadorDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
-                    value = pagoTexto,
-                    onValueChange = { pagoTexto = it.filter { c -> c.isDigit() } },
-                    label = { Text("Pago por día (COP)") },
+                    value = pagoDiaTexto,
+                    onValueChange = { pagoDiaTexto = it.filter { c -> c.isDigit() } },
+                    label = { Text("Pago por día completo (COP)") },
+                    supportingText = { Text("Jornada de 7:30 a. m. a 3:30 p. m. (7.5 h netas)") },
                     singleLine = true,
-                    isError = pagoValor <= 0,
+                    isError = pagoDiaValor <= 0,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = pagoHoraTexto,
+                    onValueChange = { pagoHoraTexto = it.filter { c -> c.isDigit() } },
+                    label = { Text("Pago por hora suelta (COP)") },
+                    supportingText = { Text("Se aplica a las horas que no completen un día") },
+                    singleLine = true,
+                    isError = pagoHoraValor <= 0,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -471,8 +471,13 @@ fun TrabajadorDialog(
             Button(
                 onClick = {
                     onGuardar(
-                        nombre.trim(), cargo.trim(), pagoValor,
-                        cedula.trim(), celular.trim(), fotoPath
+                        nombre.trim(),
+                        cargo.trim(),
+                        pagoDiaValor,
+                        pagoHoraValor,
+                        cedula.trim(),
+                        celular.trim(),
+                        fotoPath
                     )
                 },
                 enabled = esValido
@@ -502,11 +507,21 @@ fun JornadaDialog(
         mutableIntStateOf(jornadaInicial?.trabajadorId ?: (trabajadores.firstOrNull()?.id ?: 0))
     }
     var fecha by remember { mutableStateOf(jornadaInicial?.fecha ?: fechaHoy) }
-    var horaEntrada by remember { mutableIntStateOf(jornadaInicial?.horaEntrada ?: 7) }
-    var horaSalida by remember { mutableIntStateOf(jornadaInicial?.horaSalida ?: 15) }
 
-    val calculo = calcularTurno(horaEntrada, horaSalida)
-    val esValido = trabajadorIdSeleccionado > 0 && fecha.isNotBlank() && horaSalida > horaEntrada
+    // Por defecto: 450 min = 7:30 a. m. y 930 min = 3:30 p. m. (intervalos de 30 min)
+    var entradaMinutos by remember {
+        mutableIntStateOf(
+            if (jornadaInicial != null) normalizarAMinutosDelDia(jornadaInicial.horaEntrada) else 450
+        )
+    }
+    var salidaMinutos by remember {
+        mutableIntStateOf(
+            if (jornadaInicial != null) normalizarAMinutosDelDia(jornadaInicial.horaSalida) else 930
+        )
+    }
+
+    val calculo = calcularTurno(entradaMinutos, salidaMinutos)
+    val esValido = trabajadorIdSeleccionado > 0 && fecha.isNotBlank() && salidaMinutos > entradaMinutos
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -540,11 +555,11 @@ fun JornadaDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Entrada: ${formatearHora(horaEntrada)}")
+                    Text("Entrada: ${formatearHora(entradaMinutos)}")
                     Row {
-                        OutlinedButton(onClick = { if (horaEntrada > 0) horaEntrada-- }) { Text("−") }
+                        OutlinedButton(onClick = { if (entradaMinutos >= 30) entradaMinutos -= 30 }) { Text("−") }
                         Spacer(modifier = Modifier.width(6.dp))
-                        Button(onClick = { if (horaEntrada < horaSalida - 1) horaEntrada++ }) { Text("+") }
+                        Button(onClick = { if (entradaMinutos + 30 < salidaMinutos) entradaMinutos += 30 }) { Text("+") }
                     }
                 }
 
@@ -553,11 +568,11 @@ fun JornadaDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Salida: ${formatearHora(horaSalida)}")
+                    Text("Salida: ${formatearHora(salidaMinutos)}")
                     Row {
-                        OutlinedButton(onClick = { if (horaSalida > horaEntrada + 1) horaSalida-- }) { Text("−") }
+                        OutlinedButton(onClick = { if (salidaMinutos - 30 > entradaMinutos) salidaMinutos -= 30 }) { Text("−") }
                         Spacer(modifier = Modifier.width(6.dp))
-                        Button(onClick = { if (horaSalida < 24) horaSalida++ }) { Text("+") }
+                        Button(onClick = { if (salidaMinutos + 30 <= 1440) salidaMinutos += 30 }) { Text("+") }
                     }
                 }
 
@@ -568,12 +583,12 @@ fun JornadaDialog(
                 ) {
                     Column(modifier = Modifier.padding(10.dp)) {
                         Text(
-                            text = "Horas trabajadas: ${calculo.horasTrabajadas} h (${if (calculo.diaCompleto) "Día completo" else "Incompleto"})",
+                            text = "Tiempo efectivo: ${formatearMinutos(calculo.minutosEfectivos)} (${if (calculo.diaCompleto) "Día completo" else "Incompleto"})",
                             style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Horas extra: +${calculo.horasExtra} h · Horas debidas: ${calculo.horasDebidas} h",
+                            text = "Incluye descuento de 30 min de desayuno · Base: 7:30 a. m. – 3:30 p. m. (7 h 30 min)",
                             style = MaterialTheme.typography.bodySmall
                         )
                     }
@@ -582,7 +597,7 @@ fun JornadaDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onGuardar(trabajadorIdSeleccionado, fecha, horaEntrada, horaSalida) },
+                onClick = { onGuardar(trabajadorIdSeleccionado, fecha, entradaMinutos, salidaMinutos) },
                 enabled = esValido
             ) {
                 Text("Guardar turno")

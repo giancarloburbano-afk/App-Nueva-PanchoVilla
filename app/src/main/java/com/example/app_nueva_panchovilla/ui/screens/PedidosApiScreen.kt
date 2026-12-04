@@ -2,6 +2,7 @@ package com.example.app_nueva_panchovilla.ui.screens
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -91,15 +92,33 @@ fun PedidosApiScreen(
     }
 
     fun lanzarCamara() {
-        val (ruta, uri) = FotoHelper.crearArchivoFoto(context, "ENVIO")
-        rutaPendiente = ruta
-        camaraLauncher.launch(uri)
+        try {
+            val (ruta, uri) = FotoHelper.crearArchivoFoto(context, "ENVIO")
+            rutaPendiente = ruta
+            camaraLauncher.launch(uri)
+        } catch (e: Exception) {
+            val pedido = pedidoEnvio
+            pedidoEnvio = null
+            if (pedido != null) {
+                onMarcarEnviado(pedido, "")
+            }
+            Toast.makeText(
+                context,
+                "No se pudo abrir la cámara (${e.localizedMessage ?: "error"}). Pedido marcado como ENVIADO.",
+                Toast.LENGTH_LONG
+            ).show()
+        }
     }
 
     val permisoLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { concedido ->
-        if (concedido) lanzarCamara() else pedidoEnvio = null
+        if (concedido) {
+            lanzarCamara()
+        } else {
+            pedidoEnvio = null
+            Toast.makeText(context, "Se requiere permiso de cámara para tomar la evidencia", Toast.LENGTH_SHORT).show()
+        }
     }
 
     fun pedirFotoEvidencia(pedido: Pedido) {
@@ -239,7 +258,6 @@ fun PedidosApiScreen(
         }
     }
 
-    // Diálogo 1: Datos del cliente -> Ir a elegir sombreros
     if (mostrarNuevoClienteDialog) {
         DatosClientePedidoDialog(
             onDismiss = { mostrarNuevoClienteDialog = false },
@@ -250,7 +268,6 @@ fun PedidosApiScreen(
         )
     }
 
-    // Diálogo 2: Editar pedido existente
     val editando = pedidoAEditar
     if (editando != null) {
         EditarPedidoDialog(
@@ -263,7 +280,6 @@ fun PedidosApiScreen(
         )
     }
 
-    // Diálogo 3: Confirmar eliminación
     val porEliminar = pedidoAEliminar
     if (porEliminar != null) {
         AlertDialog(
@@ -353,7 +369,7 @@ private fun PedidoCard(
                 fontWeight = FontWeight.Bold
             )
 
-            if (enviado && pedido.fotoEvidenciaPath.isNotBlank()) {
+            if (enviado && pedido.fotoEvidenciaPath.isNotBlank() && File(pedido.fotoEvidenciaPath).exists()) {
                 Spacer(modifier = Modifier.height(8.dp))
                 Text("📸 Evidencia de envío", style = MaterialTheme.typography.labelMedium)
                 AsyncImage(

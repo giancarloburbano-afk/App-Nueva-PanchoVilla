@@ -11,13 +11,13 @@ import androidx.compose.ui.platform.LocalContext
 
 /**
  * Escucha el sensor físico de proximidad del teléfono.
- * Cada vez que el usuario pasa la mano por encima del sensor,
- * ejecuta [onAlternarPrivacidad] para ocultar o mostrar los montos de dinero.
+ * Cuando detecta cercanía (estaCerca = true) oculta los precios automáticamente,
+ * y al alejarte (estaCerca = false) vuelve a mostrarlos.
  */
 @Composable
 fun SensorProximidadListener(
     activo: Boolean = true,
-    onAlternarPrivacidad: () -> Unit
+    onCambioProximidad: (estaCerca: Boolean) -> Unit
 ) {
     val context = LocalContext.current
 
@@ -33,22 +33,12 @@ fun SensorProximidadListener(
             return@DisposableEffect onDispose {}
         }
 
-        var estabaCerca = false
-        var ultimoCambio = 0L
-
         val listener = object : SensorEventListener {
             override fun onSensorChanged(event: SensorEvent?) {
                 if (event == null) return
                 val distancia = event.values[0]
                 val estaCerca = distancia < proximitySensor.maximumRange
-
-                val ahora = System.currentTimeMillis()
-                // Detecta el gesto de pasar la mano (con pausa de 800 ms para evitar doble disparo)
-                if (estaCerca && !estabaCerca && (ahora - ultimoCambio > 800L)) {
-                    ultimoCambio = ahora
-                    onAlternarPrivacidad()
-                }
-                estabaCerca = estaCerca
+                onCambioProximidad(estaCerca)
             }
 
             override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}

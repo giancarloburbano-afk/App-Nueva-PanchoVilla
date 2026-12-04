@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -39,6 +40,7 @@ import com.example.app_nueva_panchovilla.model.FiltroJornada
 import com.example.app_nueva_panchovilla.model.Jornada
 import com.example.app_nueva_panchovilla.model.Trabajador
 import com.example.app_nueva_panchovilla.model.calcularTurno
+import com.example.app_nueva_panchovilla.model.formatearHora
 import com.example.app_nueva_panchovilla.model.formatearHoraMillis
 import com.example.app_nueva_panchovilla.model.formatearMinutos
 import com.example.app_nueva_panchovilla.model.formatoPrecio
@@ -61,6 +63,7 @@ fun TrabajoScreen(
 
     var mostrarDialogoTrabajador by remember { mutableStateOf(false) }
     var trabajadorAEditar by remember { mutableStateOf<Trabajador?>(null) }
+    var trabajadorAEliminar by remember { mutableStateOf<Trabajador?>(null) }
 
     var mostrarDialogoJornada by remember { mutableStateOf(false) }
     var jornadaAEditar by remember { mutableStateOf<Jornada?>(null) }
@@ -186,7 +189,7 @@ fun TrabajoScreen(
                                     mostrarDialogoTrabajador = true
                                 },
                                 onEliminar = {
-                                    viewModel.eliminarTrabajador(trabajador)
+                                    trabajadorAEliminar = trabajador
                                 }
                             )
                         }
@@ -237,11 +240,38 @@ fun TrabajoScreen(
         }
     }
 
+    // Confirmación antes de eliminar un trabajador
+    val porEliminar = trabajadorAEliminar
+    if (porEliminar != null) {
+        AlertDialog(
+            onDismissRequest = { trabajadorAEliminar = null },
+            title = { Text("Eliminar trabajador") },
+            text = {
+                Text("¿Estás seguro de que deseas eliminar a ${porEliminar.nombre}? Esta acción no se puede deshacer.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.eliminarTrabajador(porEliminar)
+                        trabajadorAEliminar = null
+                    }
+                ) {
+                    Text("Sí, eliminar")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { trabajadorAEliminar = null }) {
+                    Text("Cancelar")
+                }
+            }
+        )
+    }
+
     if (mostrarDialogoTrabajador) {
         TrabajadorDialog(
             trabajadorInicial = trabajadorAEditar,
             onDismiss = { mostrarDialogoTrabajador = false },
-            onGuardar = { nombre, cargo, pagoPorDia, cedula, celular, fotoPath ->
+            onGuardar = { nombre, cargo, pagoPorDia, pagoPorHora, cedula, celular, fotoPath ->
                 val actual = trabajadorAEditar
                 if (actual == null) {
                     viewModel.agregarTrabajador(
@@ -249,6 +279,7 @@ fun TrabajoScreen(
                             nombre = nombre,
                             cargo = cargo,
                             pagoPorDia = pagoPorDia,
+                            pagoPorHora = pagoPorHora,
                             cedula = cedula,
                             celular = celular,
                             fotoPath = fotoPath
@@ -260,6 +291,7 @@ fun TrabajoScreen(
                             nombre = nombre,
                             cargo = cargo,
                             pagoPorDia = pagoPorDia,
+                            pagoPorHora = pagoPorHora,
                             cedula = cedula,
                             celular = celular,
                             fotoPath = fotoPath
@@ -288,8 +320,8 @@ fun TrabajoScreen(
                             horaSalida = horaSalida,
                             horasTrabajadas = calculo.horasTrabajadas,
                             diaCompleto = calculo.diaCompleto,
-                            horasExtra = calculo.horasExtra,
-                            horasDebidas = calculo.horasDebidas
+                            horasExtra = calculo.minutosExtra / 60,
+                            horasDebidas = calculo.minutosDebidos / 60
                         )
                     )
                 } else {
@@ -301,8 +333,8 @@ fun TrabajoScreen(
                             horaSalida = horaSalida,
                             horasTrabajadas = calculo.horasTrabajadas,
                             diaCompleto = calculo.diaCompleto,
-                            horasExtra = calculo.horasExtra,
-                            horasDebidas = calculo.horasDebidas
+                            horasExtra = calculo.minutosExtra / 60,
+                            horasDebidas = calculo.minutosDebidos / 60
                         )
                     )
                 }
@@ -457,7 +489,7 @@ private fun TarjetaJornadaDetallada(
                 )
             } else {
                 Text(
-                    text = "🕒 ${jornada.horaEntrada}:00 → ${jornada.horaSalida}:00 (descuento 30 min descanso)",
+                    text = "🕒 ${formatearHora(jornada.horaEntrada)} → ${formatearHora(jornada.horaSalida)} (descuento 30 min descanso)",
                     style = MaterialTheme.typography.bodyMedium
                 )
             }

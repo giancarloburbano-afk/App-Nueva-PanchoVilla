@@ -9,7 +9,6 @@ import com.example.app_nueva_panchovilla.data.local.ReportePagoEntity
 import com.example.app_nueva_panchovilla.data.local.TrabajadorEntity
 import com.example.app_nueva_panchovilla.data.local.TrabajoDao
 import com.example.app_nueva_panchovilla.model.CLAVE_JEFE
-import com.example.app_nueva_panchovilla.model.DESCANSO_MINUTOS
 import com.example.app_nueva_panchovilla.model.Gasto
 import com.example.app_nueva_panchovilla.model.Jornada
 import com.example.app_nueva_panchovilla.model.MINUTOS_POR_DIA
@@ -22,6 +21,7 @@ import com.example.app_nueva_panchovilla.model.ReportePago
 import com.example.app_nueva_panchovilla.model.TipoPrestamo
 import com.example.app_nueva_panchovilla.model.Trabajador
 import com.example.app_nueva_panchovilla.model.calcularMinutosEfectivos
+import com.example.app_nueva_panchovilla.model.calcularTurno
 import com.example.app_nueva_panchovilla.model.siguienteMarcacion
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -32,29 +32,39 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToLong
 
-/** Fecha de hoy en formato yyyy-MM-dd. */
 fun fechaHoy(): String =
     SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
 
 private fun horaDelDia(millis: Long): Int =
     Calendar.getInstance().apply { timeInMillis = millis }.get(Calendar.HOUR_OF_DAY)
 
-/** Minutos de un turno manual: (salida - entrada) en horas, menos el descanso. */
 private fun minutosTurnoManual(horaEntrada: Int, horaSalida: Int): Int =
-    ((horaSalida - horaEntrada) * 60 - DESCANSO_MINUTOS).coerceAtLeast(0)
+    calcularTurno(horaEntrada, horaSalida).minutosEfectivos
 
 // ---------------------------------------------------------------
 // Mapeos Entity <-> Modelo de dominio
 // ---------------------------------------------------------------
 private fun TrabajadorEntity.toDomain() = Trabajador(
-    id = id, nombre = nombre, cargo = cargo, pagoPorDia = pagoPorDia,
-    cedula = cedula, celular = celular, fotoPath = fotoPath,
+    id = id,
+    nombre = nombre,
+    cargo = cargo,
+    pagoPorDia = pagoPorDia,
+    pagoPorHora = pagoPorHora,
+    cedula = cedula,
+    celular = celular,
+    fotoPath = fotoPath,
     minutosAcumulados = minutosAcumulados
 )
 
 private fun Trabajador.toEntity() = TrabajadorEntity(
-    id = id, nombre = nombre, cargo = cargo, pagoPorDia = pagoPorDia,
-    cedula = cedula, celular = celular, fotoPath = fotoPath,
+    id = id,
+    nombre = nombre,
+    cargo = cargo,
+    pagoPorDia = pagoPorDia,
+    pagoPorHora = pagoPorHora,
+    cedula = cedula,
+    celular = celular,
+    fotoPath = fotoPath,
     minutosAcumulados = minutosAcumulados
 )
 
@@ -156,7 +166,6 @@ private fun Pedido.toEntity(itemsIds: String = "") = PedidoEntity(
 // ---------------------------------------------------------------
 class TrabajoRepository(private val dao: TrabajoDao) {
 
-    // ----- Flujos de datos -----
     val trabajadores: Flow<List<Trabajador>> =
         dao.obtenerTrabajadores().map { lista -> lista.map { it.toDomain() } }
 
@@ -222,12 +231,11 @@ class TrabajoRepository(private val dao: TrabajoDao) {
         dao.eliminarTrabajador(trabajador.toEntity())
     }
 
-    // Botón de prueba: se elimina en la Fase 5
     suspend fun sumarMinutosPrueba(trabajadorId: Int, minutos: Int = MINUTOS_POR_DIA) {
         sumarMinutos(trabajadorId, minutos)
     }
 
-    // ----- Jornadas manuales (las suma a la bolsa del trabajador) -----
+    // ----- Jornadas manuales -----
     suspend fun registrarJornada(jornada: Jornada) {
         if (jornada.horaLlegadaMillis != null) {
             dao.insertarJornada(jornada.toEntity())
@@ -339,7 +347,7 @@ class TrabajoRepository(private val dao: TrabajoDao) {
         }
     }
 
-    // ----- Horas extra (después de terminar la jornada) -----
+    // ----- Horas extra -----
     suspend fun iniciarExtra(trabajadorId: Int): Result<Unit> {
         return try {
             if (dao.obtenerJornadaExtraActiva(trabajadorId) != null) {
@@ -404,7 +412,7 @@ class TrabajoRepository(private val dao: TrabajoDao) {
         }
     }
 
-    // ----- Permisos (jornada normal o sesión de horas extra) -----
+    // ----- Permisos -----
     suspend fun iniciarPermiso(trabajadorId: Int, motivo: String): Result<Unit> {
         return try {
             if (motivo.isBlank()) {
@@ -552,7 +560,7 @@ class TrabajoRepository(private val dao: TrabajoDao) {
         }
     }
 
-    // ----- Pago de nómina (versión anterior por días; se reemplaza en la Fase 5) -----
+    // ----- Pago de nómina -----
     suspend fun pagarNomina(trabajadorId: Int, dias: Int, firmaPath: String): Result<ReportePago> {
         return try {
             val trabajador = dao.obtenerTrabajadorPorId(trabajadorId)
@@ -593,15 +601,17 @@ class TrabajoRepository(private val dao: TrabajoDao) {
         }
     }
 
-    // ----- Liquidación de nómina: paga días y horas sueltas, y limpia el historial -----
+    // ----- Liquidación de nómina: paga días con pagoPorDia + horas sueltas con pagoPorHora -----
     suspend fun liquidarNomina(
         trabajadorId: Int,
         metodo: MetodoPago,
         firmaPath: String
     ): Result<ReportePago> {
         return try {
-            val trabajador = dao.obtenerTrabajadorPorId(trabajadorId)
+            val trabajadorEntity = dao.obtenerTrabajadorPorId(trabajadorId)
                 ?: return Result.failure(Exception("Trabajador no encontrado"))
+
+            val trabajador = trabajadorEntity.toDomain()
 
             if (trabajador.minutosAcumulados <= 0) {
                 return Result.failure(Exception("No hay tiempo acumulado para pagar"))
@@ -610,11 +620,9 @@ class TrabajoRepository(private val dao: TrabajoDao) {
                 return Result.failure(Exception("Falta la firma del trabajador"))
             }
 
-            val dias = trabajador.minutosAcumulados / MINUTOS_POR_DIA
-            val sueltos = trabajador.minutosAcumulados % MINUTOS_POR_DIA
-            val monto = (trabajador.minutosAcumulados * trabajador.pagoPorDia / MINUTOS_POR_DIA)
-                .roundToLong()
-                .toDouble()
+            val dias = trabajador.diasDisponibles
+            val sueltos = trabajador.minutosSobrantes
+            val monto = trabajador.totalAcumulado.roundToLong().toDouble()
 
             val reporte = ReportePagoEntity(
                 trabajadorId = trabajadorId,
@@ -628,7 +636,7 @@ class TrabajoRepository(private val dao: TrabajoDao) {
             )
 
             dao.insertarReportePago(reporte)
-            dao.actualizarTrabajador(trabajador.copy(minutosAcumulados = 0))
+            dao.actualizarTrabajador(trabajadorEntity.copy(minutosAcumulados = 0))
             dao.eliminarJornadasDeTrabajador(trabajadorId)
 
             Result.success(reporte.toDomain())

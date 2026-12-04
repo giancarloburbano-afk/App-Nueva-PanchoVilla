@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -86,15 +87,20 @@ fun FinanzasScreen(
     onAlternarPrestamoSaldado: (Prestamo) -> Unit,
     onEliminarPrestamo: (Prestamo) -> Unit
 ) {
-    var oculto by remember { mutableStateOf(false) }
+    var ocultoManual by remember { mutableStateOf(false) }
+    var ocultoPorSensor by remember { mutableStateOf(false) }
+    val oculto = ocultoManual || ocultoPorSensor
+
     var mostrarDialogoGasto by remember { mutableStateOf(false) }
     var mostrarDialogoPrestamo by remember { mutableStateOf(false) }
     var trabajadorAPagar by remember { mutableStateOf<Trabajador?>(null) }
 
-    // Sensor de proximidad: pasar la mano alterna el Modo Privacidad
+    // Sensor de proximidad: al acercarte oculta los precios; al alejarte los muestra
     SensorProximidadListener(
         activo = true,
-        onAlternarPrivacidad = { oculto = !oculto }
+        onCambioProximidad = { estaCerca ->
+            ocultoPorSensor = estaCerca
+        }
     )
 
     val totalGastos = gastos.sumOf { it.monto }
@@ -119,12 +125,12 @@ fun FinanzasScreen(
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold
                 )
-                OutlinedButton(onClick = { oculto = !oculto }) {
+                OutlinedButton(onClick = { ocultoManual = !ocultoManual }) {
                     Text(if (oculto) "👁 Mostrar" else "🙈 Ocultar")
                 }
             }
             Text(
-                text = "Modo Privacidad: pasa la mano sobre el sensor de proximidad del celular para ocultar o mostrar los montos.",
+                text = "Modo Privacidad: acerca el celular o tapa el sensor superior para ocultar los precios y aléjate para volver a verlos.",
                 style = MaterialTheme.typography.bodySmall
             )
         }
@@ -219,7 +225,7 @@ fun FinanzasScreen(
                 fontWeight = FontWeight.Bold
             )
             Text(
-                text = "Paga días completos (7.5 h) y horas sueltas. Al pagar se limpia el historial de turnos del trabajador.",
+                text = "Paga días completos (7.5 h) y horas sueltas según la tarifa de cada trabajador.",
                 style = MaterialTheme.typography.bodySmall
             )
         }
@@ -252,14 +258,21 @@ fun FinanzasScreen(
             ) {
                 Text(
                     text = "Préstamos y deudas (${prestamos.size})",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f)
                 )
+                Spacer(modifier = Modifier.width(8.dp))
                 Button(
                     onClick = { mostrarDialogoPrestamo = true },
-                    enabled = trabajadores.isNotEmpty()
+                    enabled = trabajadores.isNotEmpty(),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    modifier = Modifier.defaultMinSize(minWidth = 1.dp, minHeight = 32.dp)
                 ) {
-                    Text("+ Registrar")
+                    Text(
+                        text = "+ Registrar",
+                        style = MaterialTheme.typography.labelMedium
+                    )
                 }
             }
             Text(
@@ -666,9 +679,11 @@ private fun NuevoGastoDialog(
         contract = ActivityResultContracts.RequestPermission()
     ) { concedido ->
         if (concedido) {
-            val (ruta, uri) = FotoHelper.crearArchivoFoto(context, "GASTO")
-            rutaPendiente = ruta
-            launcherCamara.launch(uri)
+            runCatching {
+                val (ruta, uri) = FotoHelper.crearArchivoFoto(context, "GASTO")
+                rutaPendiente = ruta
+                launcherCamara.launch(uri)
+            }
         }
     }
 
@@ -702,9 +717,11 @@ private fun NuevoGastoDialog(
                             Manifest.permission.CAMERA
                         ) == PackageManager.PERMISSION_GRANTED
                         if (tienePermiso) {
-                            val (ruta, uri) = FotoHelper.crearArchivoFoto(context, "GASTO")
-                            rutaPendiente = ruta
-                            launcherCamara.launch(uri)
+                            runCatching {
+                                val (ruta, uri) = FotoHelper.crearArchivoFoto(context, "GASTO")
+                                rutaPendiente = ruta
+                                launcherCamara.launch(uri)
+                            }
                         } else {
                             launcherPermiso.launch(Manifest.permission.CAMERA)
                         }

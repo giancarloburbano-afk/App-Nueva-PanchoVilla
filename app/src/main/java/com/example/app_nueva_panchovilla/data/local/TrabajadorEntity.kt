@@ -10,8 +10,9 @@ data class TrabajadorEntity(
     val nombre: String,
     val cargo: String,
     val pagoPorDia: Double,
-    val cedula: String = "",            // Clave de acceso del trabajador
-    val celular: String = "",           // Contacto del trabajador
-    val fotoPath: String = "",          // Foto de perfil opcional
-    val minutosAcumulados: Int = 0      // Bolsa de tiempo (450 min = 7.5 horas = 1 día)
+    val pagoPorHora: Double = 0.0,
+    val cedula: String = "",
+    val celular: String = "",
+    val fotoPath: String = "",
+    val minutosAcumulados: Int = 0
 )
