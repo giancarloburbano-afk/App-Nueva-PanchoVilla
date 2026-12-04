@@ -88,17 +88,29 @@ fun FinanzasScreen(
     onAlternarPrestamoSaldado: (Prestamo) -> Unit,
     onEliminarPrestamo: (Prestamo) -> Unit
 ) {
-    var oculto by remember { mutableStateOf(false) }
+    // Control manual fijo (no se devuelve solo)
+    var ocultoManual by remember { mutableStateOf(false) }
+    var modoManualActivo by remember { mutableStateOf(false) }
+
+    // Control del sensor físico
+    var ocultoPorSensor by remember { mutableStateOf(false) }
+
+    // Si el usuario usó el botón manual, manda el botón; si no, manda el sensor
+    val oculto = if (modoManualActivo) ocultoManual else ocultoPorSensor
 
     var mostrarDialogoGasto by remember { mutableStateOf(false) }
     var mostrarDialogoPrestamo by remember { mutableStateOf(false) }
     var trabajadorAPagar by remember { mutableStateOf<Trabajador?>(null) }
 
-    // Sensor de proximidad: al acercarte oculta los precios; al alejarte los muestra
+    // Sensor de proximidad: solo actúa si no se ha fijado manualmente con el botón
     SensorProximidadListener(
         activo = true,
         onCambioProximidad = { estaCerca ->
-            oculto = estaCerca
+            ocultoPorSensor = estaCerca
+            // Si el usuario acerca y aleja la mano expresamente, reactiva el modo automático
+            if (estaCerca) {
+                modoManualActivo = false
+            }
         }
     )
 
@@ -124,12 +136,18 @@ fun FinanzasScreen(
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold
                 )
-                OutlinedButton(onClick = { oculto = !oculto }) {
+                OutlinedButton(
+                    onClick = {
+                        val nuevoEstado = !oculto
+                        ocultoManual = nuevoEstado
+                        modoManualActivo = true
+                    }
+                ) {
                     Text(if (oculto) "👁 Mostrar" else "🙈 Ocultar")
                 }
             }
             Text(
-                text = "Modo Privacidad: acerca el celular o tapa el sensor superior para ocultar los precios y aléjate para volver a verlos.",
+                text = "Modo Privacidad: toca el botón para fijar visible/oculto, o tapa el sensor superior para ocultar automáticamente.",
                 style = MaterialTheme.typography.bodySmall
             )
         }
